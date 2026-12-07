@@ -9,7 +9,7 @@ import {
   Square,
 } from 'lucide-react';
 import { apiDownload, apiJson } from '../lib/api';
-import type { AuthUser, Folder, Militar, SystemSettings, UserRole } from '../types/pmmt';
+import type { AuthUser, Folder, Militar, SystemSettings, UnitProfile, UserRole } from '../types/pmmt';
 
 interface EnrichedMilitar extends Militar {
   documentsCount?: number;
@@ -31,6 +31,7 @@ interface ExtractItem {
 
 interface BatchExtractsViewProps {
   folders: Folder[];
+  units: UnitProfile[];
   militares: EnrichedMilitar[];
   settings: SystemSettings;
   currentUser: AuthUser;
@@ -40,6 +41,7 @@ interface BatchExtractsViewProps {
 
 export function BatchExtractsView({
   folders,
+  units,
   militares,
   settings,
   currentUser,
@@ -53,6 +55,29 @@ export function BatchExtractsView({
   const [requireImportedSheet, setRequireImportedSheet] = useState(false);
   const [confirmedBatch, setConfirmedBatch] = useState(false);
 
+  const initialUnit =
+    units.find((u) => u.id === currentUser.unitId) ||
+    units.find((u) => u.isDefault) ||
+    units[0] ||
+    null;
+
+  const [selectedUnitId, setSelectedUnitId] = useState<string>(initialUnit?.id || '');
+  const [headerLine1, setHeaderLine1] = useState(
+    initialUnit?.institutionHeaderLine1 || settings.institutionHeaderLine1
+  );
+  const [headerLine2, setHeaderLine2] = useState(
+    initialUnit?.institutionHeaderLine2 || settings.institutionHeaderLine2
+  );
+  const [headerLine3, setHeaderLine3] = useState(
+    initialUnit?.institutionHeaderLine3 || settings.institutionHeaderLine3
+  );
+  const [headerLine4, setHeaderLine4] = useState(
+    initialUnit?.institutionHeaderLine4 || settings.institutionHeaderLine4
+  );
+  const [unitLocation, setUnitLocation] = useState(
+    initialUnit?.unitLocation || settings.unitLocation
+  );
+
   const [locationDate, setLocationDate] = useState(() => {
     const months = [
       'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
@@ -61,14 +86,40 @@ export function BatchExtractsView({
     const d = new Date();
     return `${d.getDate()} de ${months[d.getMonth()]} de ${d.getFullYear()}`;
   });
-  const [cmdName, setCmdName] = useState(settings.commanderName);
-  const [cmdRank, setCmdRank] = useState(settings.commanderRank);
-  const [cmdRgPm, setCmdRgPm] = useState(settings.commanderRgPm);
-  const [cmdTitle, setCmdTitle] = useState(settings.commanderTitle);
+  const [cmdName, setCmdName] = useState(initialUnit?.commanderName || settings.commanderName);
+  const [cmdRank, setCmdRank] = useState(initialUnit?.commanderRank || settings.commanderRank);
+  const [cmdRgPm, setCmdRgPm] = useState(initialUnit?.commanderRgPm || settings.commanderRgPm);
+  const [cmdTitle, setCmdTitle] = useState(initialUnit?.commanderTitle || settings.commanderTitle);
   const [drafterName, setDrafterName] = useState(currentUser.fullName);
   const [drafterRank, setDrafterRank] = useState(currentUser.rank);
   const [drafterRgPm, setDrafterRgPm] = useState(currentUser.rgPm || '');
   const [drafterTitle, setDrafterTitle] = useState(currentUser.functionalTitle || '');
+
+  const applyUnit = (unitId: string) => {
+    setSelectedUnitId(unitId);
+    const u = units.find((item) => item.id === unitId);
+    if (u) {
+      setHeaderLine1(u.institutionHeaderLine1 || settings.institutionHeaderLine1);
+      setHeaderLine2(u.institutionHeaderLine2 || settings.institutionHeaderLine2);
+      setHeaderLine3(u.institutionHeaderLine3 || settings.institutionHeaderLine3);
+      setHeaderLine4(u.institutionHeaderLine4 || settings.institutionHeaderLine4);
+      setUnitLocation(u.unitLocation || settings.unitLocation);
+      setCmdName(u.commanderName || settings.commanderName);
+      setCmdRank(u.commanderRank || settings.commanderRank);
+      setCmdRgPm(u.commanderRgPm || settings.commanderRgPm);
+      setCmdTitle(u.commanderTitle || settings.commanderTitle);
+    } else {
+      setHeaderLine1(settings.institutionHeaderLine1);
+      setHeaderLine2(settings.institutionHeaderLine2);
+      setHeaderLine3(settings.institutionHeaderLine3);
+      setHeaderLine4(settings.institutionHeaderLine4);
+      setUnitLocation(settings.unitLocation);
+      setCmdName(settings.commanderName);
+      setCmdRank(settings.commanderRank);
+      setCmdRgPm(settings.commanderRgPm);
+      setCmdTitle(settings.commanderTitle);
+    }
+  };
 
   const [generating, setGenerating] = useState(false);
   const [batchResult, setBatchResult] = useState<{
@@ -132,6 +183,12 @@ export function BatchExtractsView({
           militarIds: selectedMilIds,
           confirmed: true,
           requireImportedSheet,
+          unitId: selectedUnitId || undefined,
+          institutionHeaderLine1: headerLine1,
+          institutionHeaderLine2: headerLine2,
+          institutionHeaderLine3: headerLine3,
+          institutionHeaderLine4: headerLine4,
+          unitLocation,
           locationDate,
           commanderName: cmdName,
           commanderRank: cmdRank,
@@ -271,9 +328,81 @@ export function BatchExtractsView({
           </div>
 
           <div className="space-y-3 pt-2 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3.5 rounded-lg bg-[#F8FAF9] border border-slate-200">
-              <div className="sm:col-span-2 lg:col-span-4 font-semibold text-[#0F1F18]">
-                Comandante (Assinatura Final)
+            <div className="p-3.5 rounded-lg bg-[#F4F9F6] border border-emerald-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="font-bold text-[#0F1F18] block">
+                    Unidade Emissora (Cabeçalho e Comandante do Lote)
+                  </span>
+                  <span className="text-[11px] text-slate-600">
+                    Escolha a unidade para aplicar o cabeçalho oficial e os dados do comandante aos extratos deste lote.
+                  </span>
+                </div>
+                <select
+                  value={selectedUnitId}
+                  onChange={(e) => applyUnit(e.target.value)}
+                  className="px-3 py-2 border border-emerald-300 rounded-lg bg-white font-semibold text-[#0F1F18] min-w-[240px]"
+                >
+                  <option value="">Padrão do Sistema ({settings.institutionHeaderLine3})</option>
+                  {units.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} {u.isDefault ? '(Padrão)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Cabeçalho Linha 1</label>
+                  <input
+                    type="text"
+                    value={headerLine1}
+                    onChange={(e) => setHeaderLine1(e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Cabeçalho Linha 2</label>
+                  <input
+                    type="text"
+                    value={headerLine2}
+                    onChange={(e) => setHeaderLine2(e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Cabeçalho Linha 3</label>
+                  <input
+                    type="text"
+                    value={headerLine3}
+                    onChange={(e) => setHeaderLine3(e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Cabeçalho Linha 4</label>
+                  <input
+                    type="text"
+                    value={headerLine4}
+                    onChange={(e) => setHeaderLine4(e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 p-3.5 rounded-lg bg-[#F8FAF9] border border-slate-200">
+              <div className="sm:col-span-2 lg:col-span-5 font-semibold text-[#0F1F18]">
+                Comandante (Assinatura Final) e Localidade
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Localidade</label>
+                <input
+                  type="text"
+                  value={unitLocation}
+                  onChange={(e) => setUnitLocation(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                />
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Data</label>

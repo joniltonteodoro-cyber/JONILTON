@@ -7,9 +7,31 @@ export interface AuthUser {
   rank: string;
   rgPm?: string;
   functionalTitle?: string;
+  unitId?: string | null;
   role: UserRole;
   active: boolean;
   createdAt: string;
+}
+
+export interface UnitProfile {
+  id: string;
+  name: string;
+  institutionHeaderLine1: string;
+  institutionHeaderLine2: string;
+  institutionHeaderLine3: string;
+  institutionHeaderLine4: string;
+  vacationHeaderLines: string[];
+  divisionLabel: string;
+  certificateUnitSuffix: string;
+  drafterUnitTag: string;
+  unitLocation: string;
+  commanderName: string;
+  commanderRank: string;
+  commanderRgPm: string;
+  commanderTitle: string;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export const ALTERATION_CATEGORIES = [
@@ -54,6 +76,7 @@ export interface Militar {
   notes: string;
   tercoConstitucionalNote?: string;
   folderId: string | null;
+  unitId?: string | null;
   archived: boolean;
   driveFolderId?: string;
   driveSubDadosId?: string;

@@ -1,4 +1,4 @@
-import { MONTH_NAMES_PT, type AverbacaoRecord, type LicensePremiumQuinquenio, type VacationRecord } from '../types/pmmt';
+import { MONTH_NAMES_PT, type AverbacaoRecord, type LicensePremiumQuinquenio, type VacationRecord } from '../types/pmmt.ts';
 
 export interface DurationYMD {
   years: number;

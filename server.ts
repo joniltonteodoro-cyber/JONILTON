@@ -60,6 +60,7 @@ import {
   type DiscrepancyItem,
   type Militar,
   type SystemSettings,
+  type UnitProfile,
   type UserRole,
 } from './src/types/pmmt.ts';
 
@@ -132,6 +133,54 @@ function getSystemSettings(): SystemSettings {
   };
 }
 
+function mapUnitRow(row: Record<string, unknown>): UnitProfile {
+  let vacLines: string[] = [];
+  try {
+    const parsed = JSON.parse(String(row.vacationHeaderLinesJson || '[]'));
+    if (Array.isArray(parsed)) {
+      vacLines = parsed.map((x) => String(x || '').trim()).filter(Boolean);
+    }
+  } catch {
+    vacLines = [];
+  }
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    institutionHeaderLine1: String(row.institutionHeaderLine1 || ''),
+    institutionHeaderLine2: String(row.institutionHeaderLine2 || ''),
+    institutionHeaderLine3: String(row.institutionHeaderLine3 || ''),
+    institutionHeaderLine4: String(row.institutionHeaderLine4 || ''),
+    vacationHeaderLines: vacLines,
+    divisionLabel: String(row.divisionLabel || 'DIVISÃO ADMINISTRATIVA'),
+    certificateUnitSuffix: String(row.certificateUnitSuffix || DEFAULT_CERTIFICATE_UNIT_SUFFIX),
+    drafterUnitTag: String(row.drafterUnitTag || ''),
+    unitLocation: String(row.unitLocation || ''),
+    commanderName: String(row.commanderName || ''),
+    commanderRank: String(row.commanderRank || ''),
+    commanderRgPm: String(row.commanderRgPm || ''),
+    commanderTitle: String(row.commanderTitle || ''),
+    isDefault: Boolean(row.isDefault),
+    createdAt: String(row.createdAt),
+    updatedAt: String(row.updatedAt),
+  };
+}
+
+function getUnitProfileById(unitId: string | null | undefined): UnitProfile | null {
+  const cleanId = String(unitId || '').trim();
+  if (!cleanId) return null;
+  const row = db.prepare('SELECT * FROM unit_profiles WHERE id = ?').get(cleanId) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? mapUnitRow(row) : null;
+}
+
+function getDefaultUnitProfile(): UnitProfile | null {
+  const row = db
+    .prepare('SELECT * FROM unit_profiles ORDER BY isDefault DESC, createdAt ASC LIMIT 1')
+    .get() as Record<string, unknown> | undefined;
+  return row ? mapUnitRow(row) : null;
+}
+
 function mapMilitarRow(row: Record<string, unknown>): Militar {
   return {
     id: String(row.id),
@@ -147,6 +196,7 @@ function mapMilitarRow(row: Record<string, unknown>): Militar {
     notes: String(row.notes || ''),
     tercoConstitucionalNote: String(row.tercoConstitucionalNote || ''),
     folderId: row.folderId ? String(row.folderId) : null,
+    unitId: row.unitId ? String(row.unitId) : null,
     archived: Boolean(row.archived),
     createdAt: String(row.createdAt),
     updatedAt: String(row.updatedAt),
@@ -257,7 +307,7 @@ async function startServer() {
       return;
     }
 
-    const { username, fullName, rank, rgPm, functionalTitle, password } = req.body as Record<string, string>;
+    const { username, fullName, rank, rgPm, functionalTitle, unitId, password } = req.body as Record<string, string>;
     if (!username?.trim() || !fullName?.trim() || !password || password.length < 6) {
       res.status(400).json({
         error: 'Informe usuário, nome completo e senha com pelo menos 6 caracteres.',
@@ -268,10 +318,11 @@ async function startServer() {
     const id = randomUUID();
     const now = new Date().toISOString();
     const cleanUser = username.trim().toLowerCase();
+    const cleanUnitId = unitId?.trim() || null;
 
     db.prepare(`
-      INSERT INTO users (id, username, fullName, rank, rgPm, functionalTitle, role, passwordHash, active, createdAt)
-      VALUES (?, ?, ?, ?, ?, ?, 'administrador', ?, 1, ?)
+      INSERT INTO users (id, username, fullName, rank, rgPm, functionalTitle, unitId, role, passwordHash, active, createdAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'administrador', ?, 1, ?)
     `).run(
       id,
       cleanUser,
@@ -279,6 +330,7 @@ async function startServer() {
       (rank || 'Cap PM').trim(),
       (rgPm || '').trim(),
       (functionalTitle || '').trim(),
+      cleanUnitId,
       hashPassword(password),
       now
     );
@@ -303,6 +355,7 @@ async function startServer() {
         rank: (rank || 'Cap PM').trim(),
         rgPm: (rgPm || '').trim(),
         functionalTitle: (functionalTitle || '').trim(),
+        unitId: cleanUnitId,
         role: 'administrador',
         active: true,
         createdAt: now,
@@ -327,6 +380,7 @@ async function startServer() {
           rank: string;
           rgPm?: string;
           functionalTitle?: string;
+          unitId?: string | null;
           role: UserRole;
           passwordHash: string;
           active: number;
@@ -359,6 +413,7 @@ async function startServer() {
         rank: row.rank,
         rgPm: row.rgPm || '',
         functionalTitle: row.functionalTitle || '',
+        unitId: row.unitId ? String(row.unitId) : null,
         role: row.role,
         active: Boolean(row.active),
         createdAt: row.createdAt,
@@ -376,6 +431,7 @@ async function startServer() {
       rank?: string;
       rgPm?: string;
       functionalTitle?: string;
+      unitId?: string | null;
     };
     const current = req.user!;
     const nextFullName = body.fullName !== undefined ? body.fullName.trim() : current.fullName;
@@ -387,12 +443,14 @@ async function startServer() {
     const nextRgPm = body.rgPm !== undefined ? body.rgPm.trim() : current.rgPm || '';
     const nextTitle =
       body.functionalTitle !== undefined ? body.functionalTitle.trim() : current.functionalTitle || '';
+    const nextUnitId =
+      body.unitId !== undefined ? (body.unitId ? String(body.unitId).trim() : null) : current.unitId ?? null;
 
     db.prepare(`
       UPDATE users
-      SET fullName = ?, rank = ?, rgPm = ?, functionalTitle = ?
+      SET fullName = ?, rank = ?, rgPm = ?, functionalTitle = ?, unitId = ?
       WHERE id = ?
-    `).run(nextFullName, nextRank || current.rank, nextRgPm, nextTitle, current.id);
+    `).run(nextFullName, nextRank || current.rank, nextRgPm, nextTitle, nextUnitId, current.id);
 
     writeAuditLog({
       userId: current.id,
@@ -411,6 +469,7 @@ async function startServer() {
         rank: nextRank || current.rank,
         rgPm: nextRgPm,
         functionalTitle: nextTitle,
+        unitId: nextUnitId,
       },
     });
   });
@@ -418,20 +477,21 @@ async function startServer() {
   // --- USER MANAGEMENT (ADMIN ONLY) ---
   app.get('/api/users', requireAuth, requireRole(['administrador']), (_req, res) => {
     const rows = db
-      .prepare('SELECT id, username, fullName, rank, rgPm, functionalTitle, role, active, createdAt FROM users ORDER BY createdAt DESC')
+      .prepare('SELECT id, username, fullName, rank, rgPm, functionalTitle, unitId, role, active, createdAt FROM users ORDER BY createdAt DESC')
       .all() as Array<Record<string, unknown>>;
     res.json({
       users: rows.map((r) => ({
         ...r,
         rgPm: String(r.rgPm || ''),
         functionalTitle: String(r.functionalTitle || ''),
+        unitId: r.unitId ? String(r.unitId) : null,
         active: Boolean(r.active),
       })),
     });
   });
 
   app.post('/api/users', requireAuth, requireRole(['administrador']), (req: AuthenticatedRequest, res) => {
-    const { username, fullName, rank, rgPm, functionalTitle, role, password } = req.body as Record<string, string>;
+    const { username, fullName, rank, rgPm, functionalTitle, unitId, role, password } = req.body as Record<string, string>;
     if (!username?.trim() || !fullName?.trim() || !password || password.length < 6) {
       res.status(400).json({ error: 'Preencha usuário, nome e senha (mínimo 6 caracteres).' });
       return;
@@ -450,9 +510,10 @@ async function startServer() {
 
     const id = randomUUID();
     const now = new Date().toISOString();
+    const cleanUnitId = unitId?.trim() || null;
     db.prepare(`
-      INSERT INTO users (id, username, fullName, rank, rgPm, functionalTitle, role, passwordHash, active, createdAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+      INSERT INTO users (id, username, fullName, rank, rgPm, functionalTitle, unitId, role, passwordHash, active, createdAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
     `).run(
       id,
       cleanUser,
@@ -460,6 +521,7 @@ async function startServer() {
       (rank || 'Sd PM').trim(),
       (rgPm || '').trim(),
       (functionalTitle || '').trim(),
+      cleanUnitId,
       role,
       hashPassword(password),
       now
@@ -483,6 +545,7 @@ async function startServer() {
         rank: (rank || 'Sd PM').trim(),
         rgPm: (rgPm || '').trim(),
         functionalTitle: (functionalTitle || '').trim(),
+        unitId: cleanUnitId,
         role,
         active: true,
         createdAt: now,
@@ -492,11 +555,12 @@ async function startServer() {
 
   app.patch('/api/users/:id', requireAuth, requireRole(['administrador']), (req: AuthenticatedRequest, res) => {
     const { id } = req.params;
-    const { fullName, rank, rgPm, functionalTitle, role, active, password } = req.body as {
+    const { fullName, rank, rgPm, functionalTitle, unitId, role, active, password } = req.body as {
       fullName?: string;
       rank?: string;
       rgPm?: string;
       functionalTitle?: string;
+      unitId?: string | null;
       role?: UserRole;
       active?: boolean;
       password?: string;
@@ -515,16 +579,25 @@ async function startServer() {
 
     const nextHash =
       password && password.length >= 6 ? hashPassword(password) : String(existing.passwordHash);
+    const nextUnitId =
+      unitId !== undefined
+        ? unitId
+          ? String(unitId).trim()
+          : null
+        : existing.unitId
+          ? String(existing.unitId)
+          : null;
 
     db.prepare(`
       UPDATE users
-      SET fullName = ?, rank = ?, rgPm = ?, functionalTitle = ?, role = ?, active = ?, passwordHash = ?
+      SET fullName = ?, rank = ?, rgPm = ?, functionalTitle = ?, unitId = ?, role = ?, active = ?, passwordHash = ?
       WHERE id = ?
     `).run(
       fullName?.trim() || String(existing.fullName),
       rank?.trim() || String(existing.rank),
       rgPm !== undefined ? rgPm.trim() : String(existing.rgPm || ''),
       functionalTitle !== undefined ? functionalTitle.trim() : String(existing.functionalTitle || ''),
+      nextUnitId,
       role || String(existing.role),
       typeof active === 'boolean' ? (active ? 1 : 0) : Number(existing.active),
       nextHash,
@@ -860,8 +933,8 @@ async function startServer() {
     db.prepare(`
       INSERT INTO militares (
         id, rgPm, matricula, fullName, rank, inclusionDate, inclusionBulletin,
-        upm, behavior, functionalStatus, notes, tercoConstitucionalNote, folderId, archived, createdAt, updatedAt
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        upm, behavior, functionalStatus, notes, tercoConstitucionalNote, folderId, unitId, archived, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
     `).run(
       id,
       rgPmRaw,
@@ -876,6 +949,7 @@ async function startServer() {
       String(body.notes || '').trim(),
       String(body.tercoConstitucionalNote || '').trim(),
       body.folderId || null,
+      body.unitId || null,
       now,
       now
     );
@@ -932,7 +1006,7 @@ async function startServer() {
     db.prepare(`
       UPDATE militares SET
         rgPm = ?, matricula = ?, fullName = ?, rank = ?, inclusionDate = ?, inclusionBulletin = ?,
-        upm = ?, behavior = ?, functionalStatus = ?, notes = ?, tercoConstitucionalNote = ?, folderId = ?, archived = ?, updatedAt = ?
+        upm = ?, behavior = ?, functionalStatus = ?, notes = ?, tercoConstitucionalNote = ?, folderId = ?, unitId = ?, archived = ?, updatedAt = ?
       WHERE id = ?
     `).run(
       nextRg,
@@ -949,6 +1023,7 @@ async function startServer() {
         ? String(body.tercoConstitucionalNote).trim()
         : String(existing.tercoConstitucionalNote || ''),
       body.folderId !== undefined ? (body.folderId ? String(body.folderId) : null) : (existing.folderId as string | null),
+      body.unitId !== undefined ? (body.unitId ? String(body.unitId) : null) : ((existing.unitId as string | null) ?? null),
       typeof body.archived === 'boolean' ? (body.archived ? 1 : 0) : Number(existing.archived),
       now,
       id
@@ -2237,6 +2312,12 @@ async function startServer() {
 
   async function createExtractForMilitar(params: {
     militarId: string;
+    unitId?: string;
+    institutionHeaderLine1?: string;
+    institutionHeaderLine2?: string;
+    institutionHeaderLine3?: string;
+    institutionHeaderLine4?: string;
+    unitLocation?: string;
     locationDate?: string;
     commanderName?: string;
     commanderRank?: string;
@@ -2262,11 +2343,53 @@ async function startServer() {
         .all(params.militarId) as Array<Record<string, unknown>>
     ).map(mapRecordRow);
 
-    const settings = getSystemSettings();
-    const commanderName = params.commanderName?.trim() || settings.commanderName;
-    const commanderRank = params.commanderRank?.trim() || settings.commanderRank;
-    const commanderRgPm = params.commanderRgPm?.trim() || settings.commanderRgPm;
-    const commanderTitle = params.commanderTitle?.trim() || settings.commanderTitle;
+    const globalSettings = getSystemSettings();
+    const resolvedUnit =
+      getUnitProfileById(params.unitId) ||
+      getUnitProfileById(militar.unitId) ||
+      getUnitProfileById(params.user.unitId) ||
+      getDefaultUnitProfile();
+
+    const effectiveSettings: SystemSettings = {
+      ...globalSettings,
+      institutionHeaderLine1:
+        params.institutionHeaderLine1?.trim() ||
+        resolvedUnit?.institutionHeaderLine1 ||
+        globalSettings.institutionHeaderLine1,
+      institutionHeaderLine2:
+        params.institutionHeaderLine2?.trim() ||
+        resolvedUnit?.institutionHeaderLine2 ||
+        globalSettings.institutionHeaderLine2,
+      institutionHeaderLine3:
+        params.institutionHeaderLine3?.trim() ||
+        resolvedUnit?.institutionHeaderLine3 ||
+        globalSettings.institutionHeaderLine3,
+      institutionHeaderLine4:
+        params.institutionHeaderLine4?.trim() ||
+        resolvedUnit?.institutionHeaderLine4 ||
+        globalSettings.institutionHeaderLine4,
+      unitLocation:
+        params.unitLocation?.trim() ||
+        resolvedUnit?.unitLocation ||
+        globalSettings.unitLocation,
+    };
+
+    const commanderName =
+      params.commanderName?.trim() ||
+      resolvedUnit?.commanderName ||
+      globalSettings.commanderName;
+    const commanderRank =
+      params.commanderRank?.trim() ||
+      resolvedUnit?.commanderRank ||
+      globalSettings.commanderRank;
+    const commanderRgPm =
+      params.commanderRgPm?.trim() ||
+      resolvedUnit?.commanderRgPm ||
+      globalSettings.commanderRgPm;
+    const commanderTitle =
+      params.commanderTitle?.trim() ||
+      resolvedUnit?.commanderTitle ||
+      globalSettings.commanderTitle;
 
     const drafterName = params.drafterName?.trim() || params.user.fullName;
     const drafterRank = params.drafterRank?.trim() || params.user.rank;
@@ -2278,7 +2401,7 @@ async function startServer() {
         : params.user.functionalTitle || '';
 
     const locationDate = params.locationDate?.trim() || formatTodayPtBr();
-    const template = params.closingTemplate?.trim() || settings.closingTemplate;
+    const template = params.closingTemplate?.trim() || globalSettings.closingTemplate;
     const closingText = buildClosingText(template, {
       commanderRank,
       commanderName,
@@ -2302,7 +2425,7 @@ async function startServer() {
       extractId,
       militar,
       records,
-      settings,
+      settings: effectiveSettings,
       locationDate,
       commanderName,
       commanderRank,
@@ -2344,7 +2467,19 @@ async function startServer() {
       closingText,
       path.basename(generated.pdfPath),
       path.basename(generated.docxPath),
-      JSON.stringify({ militar, recordsCount: records.length }),
+      JSON.stringify({
+        militar,
+        recordsCount: records.length,
+        unitId: resolvedUnit?.id || null,
+        unitName: resolvedUnit?.name || '',
+        headerLines: [
+          effectiveSettings.institutionHeaderLine1,
+          effectiveSettings.institutionHeaderLine2,
+          effectiveSettings.institutionHeaderLine3,
+          effectiveSettings.institutionHeaderLine4,
+        ],
+        unitLocation: effectiveSettings.unitLocation,
+      }),
       params.user.fullName,
       now
     );
@@ -2363,7 +2498,7 @@ async function startServer() {
       action: 'GENERATE_EXTRACT',
       entityType: 'extract',
       entityId: extractId,
-      details: `Gerou Extrato v${version} (${generated.mode === 'sem_alteracoes' ? 'Sem Alterações' : 'Com Alterações'}) em PDF e DOCX · Confeccionado por ${drafterRank} ${drafterName}.`,
+      details: `Gerou Extrato v${version} (${generated.mode === 'sem_alteracoes' ? 'Sem Alterações' : 'Com Alterações'}) em PDF e DOCX · Unidade: ${resolvedUnit?.name || effectiveSettings.institutionHeaderLine3} · Confeccionado por ${drafterRank} ${drafterName}.`,
     });
 
     return {
@@ -2409,6 +2544,12 @@ async function startServer() {
     try {
       const extract = await createExtractForMilitar({
         militarId,
+        unitId: body.unitId ? String(body.unitId) : undefined,
+        institutionHeaderLine1: body.institutionHeaderLine1 ? String(body.institutionHeaderLine1) : undefined,
+        institutionHeaderLine2: body.institutionHeaderLine2 ? String(body.institutionHeaderLine2) : undefined,
+        institutionHeaderLine3: body.institutionHeaderLine3 ? String(body.institutionHeaderLine3) : undefined,
+        institutionHeaderLine4: body.institutionHeaderLine4 ? String(body.institutionHeaderLine4) : undefined,
+        unitLocation: body.unitLocation ? String(body.unitLocation) : undefined,
         locationDate: body.locationDate ? String(body.locationDate) : undefined,
         commanderName: body.commanderName ? String(body.commanderName) : undefined,
         commanderRank: body.commanderRank ? String(body.commanderRank) : undefined,
@@ -2432,6 +2573,12 @@ async function startServer() {
       militarIds?: string[];
       confirmed?: boolean;
       requireImportedSheet?: boolean;
+      unitId?: string;
+      institutionHeaderLine1?: string;
+      institutionHeaderLine2?: string;
+      institutionHeaderLine3?: string;
+      institutionHeaderLine4?: string;
+      unitLocation?: string;
       locationDate?: string;
       commanderName?: string;
       commanderRank?: string;
@@ -2474,6 +2621,12 @@ async function startServer() {
       try {
         const ext = await createExtractForMilitar({
           militarId: mId,
+          unitId: body.unitId,
+          institutionHeaderLine1: body.institutionHeaderLine1,
+          institutionHeaderLine2: body.institutionHeaderLine2,
+          institutionHeaderLine3: body.institutionHeaderLine3,
+          institutionHeaderLine4: body.institutionHeaderLine4,
+          unitLocation: body.unitLocation,
           locationDate: body.locationDate,
           commanderName: body.commanderName,
           commanderRank: body.commanderRank,
@@ -2647,6 +2800,233 @@ async function startServer() {
     res.json({ settings: getSystemSettings() });
   });
 
+  // --- UNIT PROFILES (CABEÇALHO E COMANDANTE POR UNIDADE) ---
+  app.get('/api/units', requireAuth, (_req, res) => {
+    const rows = db
+      .prepare('SELECT * FROM unit_profiles ORDER BY isDefault DESC, name ASC')
+      .all() as Array<Record<string, unknown>>;
+    res.json({ units: rows.map(mapUnitRow) });
+  });
+
+  app.post('/api/units', requireAuth, requireRole(['administrador', 'operador']), (req: AuthenticatedRequest, res) => {
+    const b = req.body as Partial<UnitProfile>;
+    const name = String(b.name || '').trim();
+    if (!name) {
+      res.status(400).json({ error: 'Informe o nome identificador da unidade.' });
+      return;
+    }
+
+    const s = getSystemSettings();
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const isDefault = Boolean(b.isDefault);
+
+    const line1 = String(b.institutionHeaderLine1 || s.institutionHeaderLine1).trim();
+    const line2 = String(b.institutionHeaderLine2 || s.institutionHeaderLine2).trim();
+    const line3 = String(b.institutionHeaderLine3 || name).trim();
+    const line4 = String(b.institutionHeaderLine4 || s.institutionHeaderLine4).trim();
+    const vacLines = Array.isArray(b.vacationHeaderLines) && b.vacationHeaderLines.length > 0
+      ? b.vacationHeaderLines.map((x) => String(x || '').trim()).filter(Boolean)
+      : [line2, line3].filter(Boolean);
+    const divisionLabel = String(b.divisionLabel || line4 || 'DIVISÃO ADMINISTRATIVA').trim();
+    const certificateUnitSuffix =
+      String(b.certificateUnitSuffix || DEFAULT_CERTIFICATE_UNIT_SUFFIX)
+        .trim()
+        .replace(/^\/+|\/+$/g, '') || DEFAULT_CERTIFICATE_UNIT_SUFFIX;
+    const drafterUnitTag = String(b.drafterUnitTag || '').trim();
+    const unitLocation = String(b.unitLocation || s.unitLocation).trim();
+    const commanderName = String(b.commanderName || s.commanderName).trim();
+    const commanderRank = String(b.commanderRank || s.commanderRank).trim();
+    const commanderRgPm = String(b.commanderRgPm || '').trim();
+    const commanderTitle = String(b.commanderTitle || `Comandante do ${name}`).trim();
+
+    if (isDefault) {
+      db.prepare('UPDATE unit_profiles SET isDefault = 0').run();
+      db.prepare(`
+        UPDATE system_settings SET
+          institutionHeaderLine1 = ?, institutionHeaderLine2 = ?,
+          institutionHeaderLine3 = ?, institutionHeaderLine4 = ?,
+          unitLocation = ?, commanderName = ?, commanderRank = ?,
+          commanderRgPm = ?, commanderTitle = ?, updatedAt = ?
+        WHERE id = 'default'
+      `).run(line1, line2, line3, line4, unitLocation, commanderName, commanderRank, commanderRgPm, commanderTitle, now);
+    }
+
+    db.prepare(`
+      INSERT INTO unit_profiles (
+        id, name, institutionHeaderLine1, institutionHeaderLine2,
+        institutionHeaderLine3, institutionHeaderLine4,
+        vacationHeaderLinesJson, divisionLabel, certificateUnitSuffix, drafterUnitTag,
+        unitLocation, commanderName, commanderRank, commanderRgPm, commanderTitle,
+        isDefault, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      name,
+      line1,
+      line2,
+      line3,
+      line4,
+      JSON.stringify(vacLines),
+      divisionLabel,
+      certificateUnitSuffix,
+      drafterUnitTag,
+      unitLocation,
+      commanderName,
+      commanderRank,
+      commanderRgPm,
+      commanderTitle,
+      isDefault ? 1 : 0,
+      now,
+      now
+    );
+
+    writeAuditLog({
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      userRole: req.user!.role,
+      action: 'CREATE_UNIT',
+      entityType: 'unit',
+      entityId: id,
+      details: `Cadastrou unidade "${name}" (Comandante: ${commanderRank} ${commanderName}).`,
+    });
+
+    const created = db.prepare('SELECT * FROM unit_profiles WHERE id = ?').get(id) as Record<string, unknown>;
+    res.status(201).json({ unit: mapUnitRow(created) });
+  });
+
+  app.patch('/api/units/:id', requireAuth, requireRole(['administrador', 'operador']), (req: AuthenticatedRequest, res) => {
+    const { id } = req.params;
+    const existingRow = db.prepare('SELECT * FROM unit_profiles WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!existingRow) {
+      res.status(404).json({ error: 'Unidade não encontrada.' });
+      return;
+    }
+
+    const existing = mapUnitRow(existingRow);
+    const b = req.body as Partial<UnitProfile>;
+    const now = new Date().toISOString();
+
+    const name = b.name !== undefined ? String(b.name).trim() || existing.name : existing.name;
+    const line1 = b.institutionHeaderLine1 !== undefined ? String(b.institutionHeaderLine1).trim() : existing.institutionHeaderLine1;
+    const line2 = b.institutionHeaderLine2 !== undefined ? String(b.institutionHeaderLine2).trim() : existing.institutionHeaderLine2;
+    const line3 = b.institutionHeaderLine3 !== undefined ? String(b.institutionHeaderLine3).trim() : existing.institutionHeaderLine3;
+    const line4 = b.institutionHeaderLine4 !== undefined ? String(b.institutionHeaderLine4).trim() : existing.institutionHeaderLine4;
+    const vacLines =
+      b.vacationHeaderLines !== undefined
+        ? b.vacationHeaderLines.map((x) => String(x || '').trim()).filter(Boolean)
+        : existing.vacationHeaderLines;
+    const divisionLabel = b.divisionLabel !== undefined ? String(b.divisionLabel).trim() : existing.divisionLabel;
+    const certificateUnitSuffix =
+      b.certificateUnitSuffix !== undefined
+        ? String(b.certificateUnitSuffix).trim().replace(/^\/+|\/+$/g, '') || DEFAULT_CERTIFICATE_UNIT_SUFFIX
+        : existing.certificateUnitSuffix;
+    const drafterUnitTag = b.drafterUnitTag !== undefined ? String(b.drafterUnitTag).trim() : existing.drafterUnitTag;
+    const unitLocation = b.unitLocation !== undefined ? String(b.unitLocation).trim() : existing.unitLocation;
+    const commanderName = b.commanderName !== undefined ? String(b.commanderName).trim() : existing.commanderName;
+    const commanderRank = b.commanderRank !== undefined ? String(b.commanderRank).trim() : existing.commanderRank;
+    const commanderRgPm = b.commanderRgPm !== undefined ? String(b.commanderRgPm).trim() : existing.commanderRgPm;
+    const commanderTitle = b.commanderTitle !== undefined ? String(b.commanderTitle).trim() : existing.commanderTitle;
+    const isDefault = b.isDefault !== undefined ? Boolean(b.isDefault) : existing.isDefault;
+
+    if (isDefault) {
+      db.prepare('UPDATE unit_profiles SET isDefault = 0 WHERE id != ?').run(id);
+      db.prepare(`
+        UPDATE system_settings SET
+          institutionHeaderLine1 = ?, institutionHeaderLine2 = ?,
+          institutionHeaderLine3 = ?, institutionHeaderLine4 = ?,
+          unitLocation = ?, commanderName = ?, commanderRank = ?,
+          commanderRgPm = ?, commanderTitle = ?, updatedAt = ?
+        WHERE id = 'default'
+      `).run(line1, line2, line3, line4, unitLocation, commanderName, commanderRank, commanderRgPm, commanderTitle, now);
+    }
+
+    db.prepare(`
+      UPDATE unit_profiles SET
+        name = ?, institutionHeaderLine1 = ?, institutionHeaderLine2 = ?,
+        institutionHeaderLine3 = ?, institutionHeaderLine4 = ?,
+        vacationHeaderLinesJson = ?, divisionLabel = ?, certificateUnitSuffix = ?, drafterUnitTag = ?,
+        unitLocation = ?, commanderName = ?, commanderRank = ?, commanderRgPm = ?, commanderTitle = ?,
+        isDefault = ?, updatedAt = ?
+      WHERE id = ?
+    `).run(
+      name,
+      line1,
+      line2,
+      line3,
+      line4,
+      JSON.stringify(vacLines),
+      divisionLabel,
+      certificateUnitSuffix,
+      drafterUnitTag,
+      unitLocation,
+      commanderName,
+      commanderRank,
+      commanderRgPm,
+      commanderTitle,
+      isDefault ? 1 : 0,
+      now,
+      id
+    );
+
+    writeAuditLog({
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      userRole: req.user!.role,
+      action: 'UPDATE_UNIT',
+      entityType: 'unit',
+      entityId: id,
+      details: `Atualizou unidade "${name}" (Comandante: ${commanderRank} ${commanderName}).`,
+    });
+
+    const updated = db.prepare('SELECT * FROM unit_profiles WHERE id = ?').get(id) as Record<string, unknown>;
+    res.json({ unit: mapUnitRow(updated) });
+  });
+
+  app.delete('/api/units/:id', requireAuth, requireRole(['administrador']), (req: AuthenticatedRequest, res) => {
+    const { id } = req.params;
+    const existingRow = db.prepare('SELECT * FROM unit_profiles WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!existingRow) {
+      res.status(404).json({ error: 'Unidade não encontrada.' });
+      return;
+    }
+
+    const total = (db.prepare('SELECT COUNT(*) as total FROM unit_profiles').get() as { total: number }).total;
+    if (total <= 1) {
+      res.status(400).json({ error: 'É necessário manter pelo menos uma unidade cadastrada no sistema.' });
+      return;
+    }
+
+    db.prepare('UPDATE militares SET unitId = NULL WHERE unitId = ?').run(id);
+    db.prepare('UPDATE users SET unitId = NULL WHERE unitId = ?').run(id);
+    db.prepare('DELETE FROM unit_profiles WHERE id = ?').run(id);
+
+    if (Number(existingRow.isDefault) === 1) {
+      const next = db.prepare('SELECT id FROM unit_profiles ORDER BY createdAt ASC LIMIT 1').get() as
+        | { id: string }
+        | undefined;
+      if (next) {
+        db.prepare('UPDATE unit_profiles SET isDefault = 1 WHERE id = ?').run(next.id);
+      }
+    }
+
+    writeAuditLog({
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      userRole: req.user!.role,
+      action: 'DELETE_UNIT',
+      entityType: 'unit',
+      entityId: id,
+      details: `Removeu unidade "${String(existingRow.name)}".`,
+    });
+
+    res.json({ ok: true });
+  });
+
   app.get('/api/audit-logs', requireAuth, (req, res) => {
     const militarId = String(req.query.militarId || '').trim();
     const rows = militarId
@@ -2660,6 +3040,7 @@ async function startServer() {
       exportedAt: new Date().toISOString(),
       version: 1,
       folders: db.prepare('SELECT * FROM folders').all(),
+      unit_profiles: db.prepare('SELECT * FROM unit_profiles').all(),
       militares: db.prepare('SELECT * FROM militares').all(),
       imported_documents: db.prepare('SELECT * FROM imported_documents').all(),
       alteration_records: db.prepare('SELECT * FROM alteration_records').all(),
@@ -2701,6 +3082,41 @@ async function startServer() {
       db.exec('DELETE FROM militares;');
       db.exec('DELETE FROM folders;');
 
+      if (Array.isArray(data.unit_profiles) && data.unit_profiles.length > 0) {
+        db.exec('DELETE FROM unit_profiles;');
+        const insUnit = db.prepare(`
+          INSERT INTO unit_profiles (
+            id, name, institutionHeaderLine1, institutionHeaderLine2,
+            institutionHeaderLine3, institutionHeaderLine4,
+            vacationHeaderLinesJson, divisionLabel, certificateUnitSuffix, drafterUnitTag,
+            unitLocation, commanderName, commanderRank, commanderRgPm, commanderTitle,
+            isDefault, createdAt, updatedAt
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const u of data.unit_profiles as Array<Record<string, unknown>>) {
+          insUnit.run(
+            String(u.id),
+            String(u.name || 'Unidade'),
+            String(u.institutionHeaderLine1 || ''),
+            String(u.institutionHeaderLine2 || ''),
+            String(u.institutionHeaderLine3 || ''),
+            String(u.institutionHeaderLine4 || ''),
+            String(u.vacationHeaderLinesJson || '[]'),
+            String(u.divisionLabel || 'DIVISÃO ADMINISTRATIVA'),
+            String(u.certificateUnitSuffix || DEFAULT_CERTIFICATE_UNIT_SUFFIX),
+            String(u.drafterUnitTag || ''),
+            String(u.unitLocation || ''),
+            String(u.commanderName || ''),
+            String(u.commanderRank || ''),
+            String(u.commanderRgPm || ''),
+            String(u.commanderTitle || ''),
+            Number(u.isDefault || 0),
+            String(u.createdAt || new Date().toISOString()),
+            String(u.updatedAt || new Date().toISOString())
+          );
+        }
+      }
+
       const insFolder = db.prepare(
         'INSERT INTO folders (id, name, parentId, archived, sortOrder, createdAt) VALUES (?, ?, ?, ?, ?, ?)'
       );
@@ -2718,8 +3134,8 @@ async function startServer() {
       const insMil = db.prepare(`
         INSERT INTO militares (
           id, rgPm, fullName, rank, inclusionDate, inclusionBulletin,
-          upm, behavior, functionalStatus, notes, folderId, archived, createdAt, updatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          upm, behavior, functionalStatus, notes, folderId, unitId, archived, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const m of data.militares as Array<Record<string, unknown>>) {
         insMil.run(
@@ -2734,6 +3150,7 @@ async function startServer() {
           String(m.functionalStatus || 'Ativo'),
           String(m.notes || ''),
           m.folderId ? String(m.folderId) : null,
+          m.unitId ? String(m.unitId) : null,
           Number(m.archived || 0),
           String(m.createdAt || new Date().toISOString()),
           String(m.updatedAt || new Date().toISOString())
@@ -3856,6 +4273,7 @@ async function startServer() {
   app.post('/api/vacations/extracts/generate', requireAuth, requireRole(['administrador', 'operador']), async (req: AuthenticatedRequest, res) => {
     const b = req.body as {
       militarId?: string;
+      unitId?: string;
       headerLines?: string[];
       divisionLabel?: string;
       certificateNumber?: number;
@@ -3886,6 +4304,11 @@ async function startServer() {
     }
     const militar = mapMilitarRow(mRow);
     const settings = getSystemSettings();
+    const resolvedUnit =
+      getUnitProfileById(b.unitId) ||
+      getUnitProfileById(militar.unitId) ||
+      getUnitProfileById(req.user?.unitId) ||
+      getDefaultUnitProfile();
 
     const vacations = sortChronoByStartDate(
       (
@@ -3926,31 +4349,52 @@ async function startServer() {
     const certUnitSuffix =
       (b.certificateUnitSuffix !== undefined
         ? b.certificateUnitSuffix.trim().replace(/^\/+|\/+$/g, '')
-        : counterRow.unitSuffix) || DEFAULT_CERTIFICATE_UNIT_SUFFIX;
+        : resolvedUnit?.certificateUnitSuffix || counterRow.unitSuffix) || DEFAULT_CERTIFICATE_UNIT_SUFFIX;
     const certificateCode = `CERTIDÃO nº  ${String(certNumber).padStart(2, '0')}/${certUnitSuffix}/${certYear}`;
 
     const headerLines =
       Array.isArray(b.headerLines) && b.headerLines.length > 0
         ? b.headerLines
-        : [
-            settings.institutionHeaderLine2 || '6° COMANDO REGIONAL',
-            settings.institutionHeaderLine3 || '17°BPM MIRASSOL D’OESTE',
-            '2º PELOTÃO DE RIO BRANCO',
-            'NPM DE SALTO DO CÉU',
-          ];
+        : resolvedUnit && resolvedUnit.vacationHeaderLines.length > 0
+          ? resolvedUnit.vacationHeaderLines
+          : [
+              settings.institutionHeaderLine2 || '6° COMANDO REGIONAL',
+              settings.institutionHeaderLine3 || '17°BPM MIRASSOL D’OESTE',
+              '2º PELOTÃO DE RIO BRANCO',
+              'NPM DE SALTO DO CÉU',
+            ];
 
-    const divisionLabel = b.divisionLabel?.trim() || settings.institutionHeaderLine4 || 'DIVISÃO ADMINISTRATIVA';
+    const divisionLabel =
+      b.divisionLabel?.trim() ||
+      resolvedUnit?.divisionLabel ||
+      settings.institutionHeaderLine4 ||
+      'DIVISÃO ADMINISTRATIVA';
     const locationDate = b.locationDate?.trim() || formatTodayPtBr();
-    const unitLocation = b.unitLocation?.trim() || settings.unitLocation;
+    const unitLocation =
+      b.unitLocation?.trim() ||
+      resolvedUnit?.unitLocation ||
+      settings.unitLocation;
     const tercoNote =
       b.tercoNote?.trim() ||
       militar.tercoConstitucionalNote?.trim() ||
       DEFAULT_TERCO_CONSTITUCIONAL_NOTE;
 
-    const commanderName = b.commanderName?.trim() || settings.commanderName;
-    const commanderRank = b.commanderRank?.trim() || settings.commanderRank;
-    const commanderRgPm = b.commanderRgPm?.trim() || settings.commanderRgPm;
-    const commanderTitle = b.commanderTitle?.trim() || settings.commanderTitle;
+    const commanderName =
+      b.commanderName?.trim() ||
+      resolvedUnit?.commanderName ||
+      settings.commanderName;
+    const commanderRank =
+      b.commanderRank?.trim() ||
+      resolvedUnit?.commanderRank ||
+      settings.commanderRank;
+    const commanderRgPm =
+      b.commanderRgPm?.trim() ||
+      resolvedUnit?.commanderRgPm ||
+      settings.commanderRgPm;
+    const commanderTitle =
+      b.commanderTitle?.trim() ||
+      resolvedUnit?.commanderTitle ||
+      settings.commanderTitle;
 
     const drafterName = b.drafterName?.trim() || req.user!.fullName;
     const drafterRank = b.drafterRank?.trim() || req.user!.rank;
@@ -3959,7 +4403,7 @@ async function startServer() {
       b.drafterTitle !== undefined
         ? b.drafterTitle.trim()
         : req.user!.functionalTitle || 'Auxiliar Administrativo – NPM de Salto do Céu';
-    const drafterUnitTag = b.drafterUnitTag?.trim() || '';
+    const drafterUnitTag = b.drafterUnitTag?.trim() || resolvedUnit?.drafterUnitTag || '';
 
     const generated = await generateVacationLpFiles({
       extractId,

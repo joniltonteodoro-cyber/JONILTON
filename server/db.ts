@@ -295,11 +295,34 @@ db.exec(`
     unitSuffix TEXT NOT NULL DEFAULT 'DA/NPM/2°PEL/17°BPM',
     updatedAt TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS unit_profiles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    institutionHeaderLine1 TEXT NOT NULL,
+    institutionHeaderLine2 TEXT NOT NULL,
+    institutionHeaderLine3 TEXT NOT NULL,
+    institutionHeaderLine4 TEXT NOT NULL,
+    vacationHeaderLinesJson TEXT NOT NULL DEFAULT '[]',
+    divisionLabel TEXT NOT NULL DEFAULT 'DIVISÃO ADMINISTRATIVA',
+    certificateUnitSuffix TEXT NOT NULL DEFAULT 'DA/NPM/2°PEL/17°BPM',
+    drafterUnitTag TEXT NOT NULL DEFAULT '',
+    unitLocation TEXT NOT NULL,
+    commanderName TEXT NOT NULL,
+    commanderRank TEXT NOT NULL,
+    commanderRgPm TEXT NOT NULL DEFAULT '',
+    commanderTitle TEXT NOT NULL,
+    isDefault INTEGER NOT NULL DEFAULT 0,
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
+  );
 `);
 
 ensureColumn('vacation_lp_extracts', 'certificateNumber', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('vacation_lp_extracts', 'certificateYear', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('vacation_lp_extracts', 'certificateCode', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('militares', 'unitId', 'TEXT DEFAULT NULL');
+ensureColumn('users', 'unitId', 'TEXT DEFAULT NULL');
 
 export function initDefaults() {
   const now = new Date().toISOString();
@@ -335,6 +358,56 @@ export function initDefaults() {
       DEFAULT_CLOSING_TEMPLATE,
       now,
       'default'
+    );
+  }
+
+  const unitCount = db.prepare('SELECT COUNT(*) as total FROM unit_profiles').get() as { total: number };
+  if (unitCount.total === 0) {
+    const s = db.prepare('SELECT * FROM system_settings WHERE id = ?').get('default') as {
+      institutionHeaderLine1: string;
+      institutionHeaderLine2: string;
+      institutionHeaderLine3: string;
+      institutionHeaderLine4: string;
+      unitLocation: string;
+      commanderName: string;
+      commanderRank: string;
+      commanderRgPm: string;
+      commanderTitle: string;
+    };
+    const vacLines = [
+      s.institutionHeaderLine2 || '6° COMANDO REGIONAL',
+      s.institutionHeaderLine3 || '17°BPM MIRASSOL D’OESTE',
+      '2º PELOTÃO DE RIO BRANCO',
+      'NPM DE SALTO DO CÉU',
+    ].filter(Boolean);
+    db.prepare(`
+      INSERT INTO unit_profiles (
+        id, name, institutionHeaderLine1, institutionHeaderLine2,
+        institutionHeaderLine3, institutionHeaderLine4,
+        vacationHeaderLinesJson, divisionLabel, certificateUnitSuffix, drafterUnitTag,
+        unitLocation, commanderName, commanderRank, commanderRgPm, commanderTitle,
+        isDefault, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).run(
+      'default',
+      s.commanderTitle?.replace(/^Comandante\s+(do|da|de)\s+/i, '').trim() ||
+        s.institutionHeaderLine3 ||
+        'Unidade Padrão',
+      s.institutionHeaderLine1,
+      s.institutionHeaderLine2,
+      s.institutionHeaderLine3,
+      s.institutionHeaderLine4,
+      JSON.stringify(vacLines),
+      s.institutionHeaderLine4 || 'DIVISÃO ADMINISTRATIVA',
+      'DA/NPM/2°PEL/17°BPM',
+      'NPMSDC/17°BPM/PMMT',
+      s.unitLocation,
+      s.commanderName,
+      s.commanderRank,
+      s.commanderRgPm,
+      s.commanderTitle,
+      now,
+      now
     );
   }
 

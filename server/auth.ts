@@ -89,7 +89,7 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
   }
 
   const row = db
-    .prepare('SELECT id, username, fullName, rank, rgPm, functionalTitle, role, active, createdAt FROM users WHERE id = ?')
+    .prepare('SELECT id, username, fullName, rank, rgPm, functionalTitle, unitId, role, active, createdAt FROM users WHERE id = ?')
     .get(payload.sub) as (Omit<AuthUser, 'active'> & { active: number }) | undefined;
 
   if (!row || row.active !== 1) {
@@ -101,6 +101,7 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     ...row,
     rgPm: row.rgPm || '',
     functionalTitle: row.functionalTitle || '',
+    unitId: row.unitId ? String(row.unitId) : null,
     active: Boolean(row.active),
   };
   next();

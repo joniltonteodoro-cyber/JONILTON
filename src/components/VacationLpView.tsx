@@ -36,6 +36,7 @@ import {
   type LicensePremiumQuinquenio,
   type Militar,
   type SystemSettings,
+  type UnitProfile,
   type UserRole,
   type VacationLpExtract,
   type VacationRecord,
@@ -44,6 +45,7 @@ import { VacationLpPreview } from './VacationLpPreview';
 
 interface VacationLpViewProps {
   militares: Militar[];
+  units: UnitProfile[];
   settings: SystemSettings;
   currentUser: AuthUser;
   userRole: UserRole;
@@ -79,6 +81,7 @@ interface VacationImportResult {
 
 export function VacationLpView({
   militares,
+  units,
   settings,
   currentUser,
   userRole,
@@ -172,6 +175,14 @@ export function VacationLpView({
   });
 
   // Extract generation form state
+  const defaultUnit = useMemo(
+    () => units.find((u) => u.isDefault) || units[0] || null,
+    [units]
+  );
+  const [selectedUnitId, setSelectedUnitId] = useState<string>(
+    () => currentUser.unitId || defaultUnit?.id || ''
+  );
+
   const [headerLinesText, setHeaderLinesText] = useState(() =>
     [
       settings.institutionHeaderLine2 || '6° COMANDO REGIONAL',
@@ -212,6 +223,44 @@ export function VacationLpView({
   const [certUnitSuffix, setCertUnitSuffix] = useState(DEFAULT_CERTIFICATE_UNIT_SUFFIX);
   const [savingCounter, setSavingCounter] = useState(false);
 
+  const applyUnitToVacationForm = useCallback(
+    (unitId: string) => {
+      setSelectedUnitId(unitId);
+      const u = units.find((item) => item.id === unitId);
+      if (u) {
+        const lines =
+          u.vacationHeaderLines && u.vacationHeaderLines.length > 0
+            ? u.vacationHeaderLines
+            : [u.institutionHeaderLine2, u.institutionHeaderLine3].filter(Boolean);
+        if (lines.length > 0) setHeaderLinesText(lines.join('\n'));
+        if (u.divisionLabel) setDivisionLabel(u.divisionLabel);
+        if (u.certificateUnitSuffix) setCertUnitSuffix(u.certificateUnitSuffix);
+        if (u.drafterUnitTag !== undefined) setDrafterUnitTag(u.drafterUnitTag);
+        if (u.unitLocation) setUnitLocation(u.unitLocation);
+        setCmdName(u.commanderName || settings.commanderName);
+        setCmdRank(u.commanderRank || settings.commanderRank);
+        setCmdRgPm(u.commanderRgPm || settings.commanderRgPm);
+        setCmdTitle(u.commanderTitle || settings.commanderTitle);
+      } else {
+        setHeaderLinesText(
+          [
+            settings.institutionHeaderLine2 || '6° COMANDO REGIONAL',
+            settings.institutionHeaderLine3 || '17°BPM MIRASSOL D’OESTE',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        );
+        setDivisionLabel(settings.institutionHeaderLine4 || 'DIVISÃO ADMINISTRATIVA');
+        setUnitLocation(settings.unitLocation);
+        setCmdName(settings.commanderName);
+        setCmdRank(settings.commanderRank);
+        setCmdRgPm(settings.commanderRgPm);
+        setCmdTitle(settings.commanderTitle);
+      }
+    },
+    [units, settings]
+  );
+
   const loadCertCounter = useCallback(async (yearToLoad: number) => {
     try {
       const res = await apiJson<{
@@ -232,43 +281,51 @@ export function VacationLpView({
     loadCertCounter(certYear);
   }, [certYear, loadCertCounter]);
 
-  const loadMilitarVacations = useCallback(async (id: string) => {
-    if (!id) {
-      setMilitar(null);
-      setVacations([]);
-      setQuinquenios([]);
-      setAverbacoes([]);
-      setExtracts([]);
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      const data = await apiJson<{
-        militar: Militar;
-        vacations: VacationRecord[];
-        quinquenios: LicensePremiumQuinquenio[];
-        averbacoes: AverbacaoRecord[];
-        extracts: VacationLpExtract[];
-      }>(`/api/vacations/${id}`);
-      setMilitar(data.militar);
-      setVacations(data.vacations);
-      setQuinquenios(data.quinquenios);
-      setAverbacoes(data.averbacoes);
-      setExtracts(data.extracts);
+  const loadMilitarVacations = useCallback(
+    async (id: string) => {
+      if (!id) {
+        setMilitar(null);
+        setVacations([]);
+        setQuinquenios([]);
+        setAverbacoes([]);
+        setExtracts([]);
+        return;
+      }
+      setLoading(true);
+      setError('');
+      try {
+        const data = await apiJson<{
+          militar: Militar;
+          vacations: VacationRecord[];
+          quinquenios: LicensePremiumQuinquenio[];
+          averbacoes: AverbacaoRecord[];
+          extracts: VacationLpExtract[];
+        }>(`/api/vacations/${id}`);
+        setMilitar(data.militar);
+        setVacations(data.vacations);
+        setQuinquenios(data.quinquenios);
+        setAverbacoes(data.averbacoes);
+        setExtracts(data.extracts);
 
-      setEditMatricula(data.militar.matricula || '');
-      setEditInclusionDate(data.militar.inclusionDate || '');
-      setEditRank(data.militar.rank || 'Sd PM');
-      setTercoNote(
-        data.militar.tercoConstitucionalNote?.trim() || DEFAULT_TERCO_CONSTITUCIONAL_NOTE
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao carregar dados de Férias e LP.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+        setEditMatricula(data.militar.matricula || '');
+        setEditInclusionDate(data.militar.inclusionDate || '');
+        setEditRank(data.militar.rank || 'Sd PM');
+        setTercoNote(
+          data.militar.tercoConstitucionalNote?.trim() || DEFAULT_TERCO_CONSTITUCIONAL_NOTE
+        );
+        const preferredUnitId =
+          data.militar.unitId || currentUser.unitId || defaultUnit?.id || '';
+        if (preferredUnitId) {
+          applyUnitToVacationForm(preferredUnitId);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Erro ao carregar dados de Férias e LP.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [currentUser.unitId, defaultUnit?.id, applyUnitToVacationForm]
+  );
 
   useEffect(() => {
     loadMilitarVacations(selectedMilitarId);
@@ -554,6 +611,7 @@ export function VacationLpView({
         method: 'POST',
         body: JSON.stringify({
           militarId: militar.id,
+          unitId: selectedUnitId || undefined,
           headerLines,
           divisionLabel,
           certificateNumber: safeCertNum,
@@ -1554,6 +1612,30 @@ export function VacationLpView({
                     <Eye className="w-3.5 h-3.5" />
                     {showPreview ? 'Ocultar Pré-visualização' : 'Mostrar Pré-visualização'}
                   </button>
+                </div>
+
+                {/* Unidade Emissora Selector */}
+                <div className="p-3 rounded-lg bg-[#F4F9F6] border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-bold text-[#0F1F18]">
+                      Unidade Emissora (Cabeçalho, Sigla da Certidão e Comandante)
+                    </p>
+                    <p className="text-[11px] text-slate-600">
+                      Ao selecionar a unidade, o cabeçalho, localidade, sigla da certidão e comandante são preenchidos automaticamente.
+                    </p>
+                  </div>
+                  <select
+                    value={selectedUnitId}
+                    onChange={(e) => applyUnitToVacationForm(e.target.value)}
+                    className="px-3 py-2 border border-emerald-300 rounded-lg bg-white font-semibold text-[#0F1F18] min-w-[240px]"
+                  >
+                    <option value="">Padrão do Sistema</option>
+                    {units.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} {u.isDefault ? '(Padrão)' : ''}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

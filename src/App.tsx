@@ -37,6 +37,7 @@ import {
   type DashboardStats,
   type Militar,
   type SystemSettings,
+  type UnitProfile,
 } from './types/pmmt';
 
 type NavSection =
@@ -81,6 +82,7 @@ export default function App() {
   const [recentLogs, setRecentLogs] = useState<AuditLog[]>([]);
   const [militares, setMilitares] = useState<EnrichedMilitar[]>([]);
   const [folders, setFolders] = useState<FolderWithCount[]>([]);
+  const [units, setUnits] = useState<UnitProfile[]>([]);
   const [settings, setSettings] = useState<SystemSettings | null>(null);
   const [allLogs, setAllLogs] = useState<AuditLog[]>([]);
 
@@ -102,6 +104,7 @@ export default function App() {
     behavior: 'Bom',
     functionalStatus: 'Ativo',
     folderId: '',
+    unitId: '',
     notes: '',
   });
   const [milFormError, setMilFormError] = useState('');
@@ -119,19 +122,21 @@ export default function App() {
   const loadWorkspaceData = useCallback(async () => {
     if (!currentUser) return;
     try {
-      const [dashRes, milRes, folderRes, setRes] = await Promise.all([
+      const [dashRes, milRes, folderRes, setRes, unitRes] = await Promise.all([
         apiJson<{ stats: DashboardStats; recentLogs: AuditLog[] }>('/api/dashboard'),
         apiJson<{ militares: EnrichedMilitar[] }>(
           `/api/militares?archived=${showArchivedMil ? '1' : '0'}`
         ),
         apiJson<{ folders: FolderWithCount[] }>('/api/folders'),
         apiJson<{ settings: SystemSettings }>('/api/settings'),
+        apiJson<{ units: UnitProfile[] }>('/api/units'),
       ]);
       setStats(dashRes.stats);
       setRecentLogs(dashRes.recentLogs);
       setMilitares(milRes.militares);
       setFolders(folderRes.folders);
       setSettings(setRes.settings);
+      setUnits(unitRes.units || []);
     } catch {
       // handled gracefully
     }
@@ -166,6 +171,7 @@ export default function App() {
         body: JSON.stringify({
           ...newMil,
           folderId: newMil.folderId || null,
+          unitId: newMil.unitId || null,
         }),
       });
       setShowNewMilitarModal(false);
@@ -180,6 +186,7 @@ export default function App() {
         behavior: 'Bom',
         functionalStatus: 'Ativo',
         folderId: '',
+        unitId: '',
         notes: '',
       });
       await loadWorkspaceData();
@@ -647,6 +654,7 @@ export default function App() {
               <MilitarFichaView
                 militarId={selectedMilitarId}
                 folders={folders}
+                units={units}
                 settings={settings}
                 currentUser={currentUser}
                 userRole={currentUser.role}
@@ -856,6 +864,7 @@ export default function App() {
           {section === 'extratos' && settings && (
             <BatchExtractsView
               folders={folders}
+              units={units}
               militares={militares}
               settings={settings}
               currentUser={currentUser}
@@ -868,6 +877,7 @@ export default function App() {
           {section === 'ferias_lp' && settings && (
             <VacationLpView
               militares={militares}
+              units={units}
               settings={settings}
               currentUser={currentUser}
               userRole={currentUser.role}
@@ -926,6 +936,7 @@ export default function App() {
           {section === 'configuracoes' && settings && (
             <SettingsAndUsersView
               settings={settings}
+              units={units}
               currentUser={currentUser}
               onSettingsUpdated={(next) => setSettings(next)}
               onUserUpdated={(next) => setCurrentUser(next)}
@@ -1109,6 +1120,24 @@ export default function App() {
                           {f.name}
                         </option>
                       ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Unidade Emissora (Cabeçalho / Comandante)
+                  </label>
+                  <select
+                    value={newMil.unitId}
+                    onChange={(e) => setNewMil({ ...newMil, unitId: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="">Usar unidade padrão do sistema</option>
+                    {units.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} ({u.commanderRank} {u.commanderName})
+                      </option>
+                    ))}
                   </select>
                 </div>
 
